@@ -21,6 +21,16 @@ In the **Agent** row, choose **… → Check for Agent Updates** to install the 
 
 The app uses the agent's standard settings directory, `~/Library/Application Support/TECHO5 Deck`. An existing pairing key and script list are reused. **Pairing Key → … → Generate New Key** invalidates existing pairings and requires confirmation.
 
+## Deck Editor
+
+Choose **Deck Editor…** from the menu bar to edit the Deck on an Echo Show. Enable **Remote API** on the Show or in Home Assistant and make a key under **Privacy → Remote API** on the Show’s setup page. Enter the Show’s local address (port 8181 by default) and the Remote API key. After the first successful connection, the editor saves the address and API key in a private local file readable only by your macOS account and reconnects automatically when opened. If you previously saved a connection in Keychain, use **Import from Keychain…** once, or enter the key again. To remove the saved connection, choose **Disconnect**, then **Forget Saved Connection**.
+
+To add another computer, choose **Pair a Computer…**. On the Echo Show, enable **Setup page** under **Settings → Privacy**, then confirm its IP address in the dialog. Open the setup page and go to **Screen → Deck → Computers**. After pairing, click **Reload** in Deck Editor. Each **Open App** button has its own **Run on** computer selection.
+
+Select a page and a grid slot to edit its action, label, icon, or color. **Open App** uses the display names reported by the selected paired computer. Use **Choose Icon…** to search and preview the bundled Material Design icons. Drag a button to an empty slot to move it, or onto another editable button to swap their positions. With the grid focused, use the arrow keys to select a slot, **Space** to pick up or drop a button, and **Escape** to cancel. Use **Save Page** to apply changes to the Show. **Press keys**, **Type text**, and **Run script** buttons stay locked in their current slots and pages containing them cannot be deleted from the editor. [TECHO5 remote API documentation](https://github.com/HuskerMinion/techo5/blob/main/docs/setup.md#the-deck-over-the-api)
+
+**Export…** saves the current page draft as a JSON file named for the Echo Show and page. **Import…** loads a JSON page with the same grid size into the draft. Locked slots stay on the device. Review the result and choose **Save Page** to apply it.
+
 ## Menu bar app updates
 
 Choose **Settings → Check for App Updates…** to compare your installed version with the latest published GitHub release. If the versions differ, your browser downloads the universal Mac ZIP. Unzip it and replace the app after quitting your running copy.
@@ -29,9 +39,18 @@ Choose **Settings → Check for App Updates…** to compare your installed versi
 
 Open `TECHO5 Deck.xcodeproj`, choose **My Mac**, and run the **TECHO5 Deck** scheme. The provided universal build is ad hoc signed for local testing. Use your Developer ID and notarization for distribution.
 
+Run the signed API tests on macOS with:
+
+```sh
+xcrun swiftc Sources/DeckRemote.swift Tests/DeckRemoteTests.swift -o /tmp/deck-remote-tests
+/tmp/deck-remote-tests
+```
+
 ## Licence and credits
 
 The macOS menu bar app is released under the [MIT License](LICENSE).
+
+The Deck Editor bundles [Pictogrammers Material Design Icons](https://pictogrammers.com/library/mdi/) 7.4.47 under the Apache 2.0 license. The bundled icon files include their license notices.
 
 The app uses the TECHO5 Deck agent from [HuskerMinion/techo5](https://github.com/HuskerMinion/techo5). The agent is distributed through [upstream releases](https://github.com/HuskerMinion/techo5/releases). The app downloads it on first launch and updates it independently through **Check for Agent Updates**.
 

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import CryptoKit
+import Darwin
 import Foundation
 
 struct EngineError: LocalizedError {
@@ -114,6 +115,7 @@ final class Engine: ObservableObject {
     private var receipt: URL { directory.appending(path: "release.json") }
     private var backup: URL { directory.appending(path: "previous-engine") }
     private var keyFile: URL { settings.appending(path: "key") }
+    private var agentArguments: [String] { ["-dir", settings.path, "-port", String(port)] }
     private var process: Process?
     private var bootstrapped = false
 
@@ -132,6 +134,7 @@ final class Engine: ObservableObject {
         bootstrapped = true
         if files.fileExists(atPath: backup.path) {
             await perform("Recovering agent…") {
+                try await self.stopProcess()
                 try self.replace(self.backup, withDestination: self.executable)
                 self.refresh()
                 try await self.launch()
@@ -263,9 +266,10 @@ final class Engine: ObservableObject {
         guard files.isExecutableFile(atPath: executable.path) else {
             throw EngineError("Install the agent before starting it.")
         }
+        try await stopOrphanedAgents()
         let child = Process()
         child.executableURL = executable
-        child.arguments = ["-dir", settings.path, "-port", String(port)] + (newKey ? ["-new-key"] : [])
+        child.arguments = agentArguments + (newKey ? ["-new-key"] : [])
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
@@ -290,7 +294,10 @@ final class Engine: ObservableObject {
     }
 
     private func stopProcess() async throws {
-        guard let child = process else { return }
+        guard let child = process else {
+            try await stopOrphanedAgents()
+            return
+        }
         if child.isRunning { child.terminate() }
         for _ in 0..<30 {
             if !child.isRunning {
@@ -301,6 +308,69 @@ final class Engine: ObservableObject {
             try await Task.sleep(for: .milliseconds(100))
         }
         throw EngineError("The agent did not stop. Its files were left in place.")
+    }
+
+    private func stopOrphanedAgents() async throws {
+        let estimate = proc_listallpids(nil, 0)
+        guard estimate > 0 else { return }
+        var pids = [pid_t](repeating: 0, count: Int(estimate) + 128)
+        let count = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        let path = executable.resolvingSymlinksInPath().path
+        let args = agentArguments
+
+        for pid in pids.prefix(Int(max(0, count))) where pid > 1 {
+            guard let original = processInfo(pid), original.pbi_ppid == 1, original.pbi_uid == geteuid()
+            else { continue }
+            var buffer = [CChar](repeating: 0, count: 4096)
+            guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0,
+                  String(cString: buffer) == path,
+                  let actual = processArguments(pid), actual == args || actual == args + ["-new-key"]
+            else { continue }
+
+            // Check the start time again immediately before signalling in case macOS reused the PID.
+            func stillRunning() -> Bool {
+                guard let current = processInfo(pid) else { return false }
+                return current.pbi_start_tvsec == original.pbi_start_tvsec &&
+                    current.pbi_start_tvusec == original.pbi_start_tvusec &&
+                    current.pbi_ppid == 1 && current.pbi_uid == geteuid()
+            }
+            guard stillRunning() else { continue }
+            if kill(pid, SIGTERM) != 0 && errno != ESRCH {
+                throw EngineError("Could not stop the Deck agent left by the previous session.")
+            }
+            for _ in 0..<30 where stillRunning() {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard !stillRunning() else {
+                throw EngineError("The Deck agent left by the previous session did not stop.")
+            }
+        }
+    }
+
+    private func processInfo(_ pid: pid_t) -> proc_bsdinfo? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
+    }
+
+    private func processArguments(_ pid: pid_t) -> [String]? {
+        var mib = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0,
+              size >= MemoryLayout<Int32>.size else { return nil }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, UInt32(mib.count), &bytes, &size, nil, 0) == 0,
+              size >= MemoryLayout<Int32>.size else { return nil }
+        let argc = bytes.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
+        guard (1...6).contains(argc) else { return nil }
+        // KERN_PROCARGS2 starts with argc, the executable path and NUL padding,
+        // then argc NUL-terminated arguments followed by the environment.
+        let strings = bytes[MemoryLayout<Int32>.size..<size]
+        guard let pathEnd = strings.firstIndex(of: 0),
+              let argvStart = strings[pathEnd...].firstIndex(where: { $0 != 0 }) else { return nil }
+        let argv = strings[argvStart...].split(separator: 0, maxSplits: argc, omittingEmptySubsequences: false)
+        guard argv.count >= argc else { return nil }
+        return argv.prefix(argc).dropFirst().map { String(decoding: $0, as: UTF8.self) }
     }
 
     func quit() {

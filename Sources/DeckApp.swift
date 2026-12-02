@@ -49,6 +49,12 @@ struct DeckMenu: View {
             Divider()
             engineSection
             Divider()
+            Button {
+                DeckEditorWindow.shared.present()
+            } label: {
+                Label("Deck Editor…", systemImage: "square.grid.3x3")
+            }
+            Divider()
             footer
         }
         .padding()
